@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Random Punk Player</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      background-color: #0a0a0c;
+      color: #ffffff;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+    }
+    #mainBtn {
+      width: 170px;
+      height: 170px;
+      border-radius: 50%;
+      border: 3px solid #ff2a6d;
+      background-color: #141418;
+      box-shadow: 0 0 28px rgba(255, 42, 109, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+    #mainBtn:active { transform: scale(0.93); }
+    #mainBtn.playing { background-color: #ff2a6d; }
+    .play-icon {
+      width: 0; height: 0;
+      margin-left: 12px;
+      border-top: 26px solid transparent;
+      border-bottom: 26px solid transparent;
+      border-left: 44px solid #ffffff;
+    }
+    .stop-icon {
+      width: 42px; height: 42px;
+      background-color: #0a0a0c;
+      border-radius: 6px;
+    }
+    #timer {
+      position: fixed;
+      bottom: 80px;
+      font-size: 16px;
+      font-weight: 600;
+      color: #8e8e98;
+      letter-spacing: 1px;
+      min-height: 24px;
+    }
+  </style>
+</head>
+<body>
+  <button id="mainBtn" aria-label="Play or Stop">
+    <div id="btnIcon" class="play-icon"></div>
+  </button>
+  <div id="timer"></div>
+
+  <script>
+    const TRACKS = [
+      'tracks/1.m4a', 'tracks/2.m4a', 'tracks/3.m4a',
+      'tracks/4.m4a', 'tracks/5.m4a', 'tracks/6.m4a',
+      'tracks/7.m4a', 'tracks/8.m4a', 'tracks/9.m4a'
+    ];
+    const PLAY_MS = 10000;
+
+    let audio = null;
+    let isPlaying = false;
+    let lastIndex = -1;
+    let stopTimeout = null;
+    let countdownInterval = null;
+
+    const btn = document.getElementById('mainBtn');
+    const icon = document.getElementById('btnIcon');
+    const timerEl = document.getElementById('timer');
+
+    function resetPlayer() {
+      if (stopTimeout) clearTimeout(stopTimeout);
+      if (countdownInterval) clearInterval(countdownInterval);
+      stopTimeout = null;
+      countdownInterval = null;
+
+      if (audio) {
+        audio.pause();
+        audio.src = '';
+        audio = null;
+      }
+      isPlaying = false;
+      btn.classList.remove('playing');
+      icon.className = 'play-icon';
+      timerEl.textContent = '';
+    }
+
+    function pickNextIndex() {
+      let idx;
+      do {
+        idx = Math.floor(Math.random() * TRACKS.length);
+      } while (idx === lastIndex && TRACKS.length > 1);
+      return idx;
+    }
+
+    btn.addEventListener('click', () => {
+      if (isPlaying) {
+        resetPlayer();
+        return;
+      }
+
+      const nextIdx = pickNextIndex();
+      lastIndex = nextIdx;
+
+      // 0.50 ~ 2.00 랜덤 배속 + 피치 연동 (preservesPitch = false)
+      const rate = Math.round((0.5 + Math.random() * 1.5) * 100) / 100;
+
+      audio = new Audio(TRACKS[nextIdx]);
+      audio.loop = true;
+      audio.playbackRate = rate;
+      audio.preservesPitch = false;
+      audio.mozPreservesPitch = false;
+      audio.webkitPreservesPitch = false;
+
+      audio.play().then(() => {
+        isPlaying = true;
+        btn.classList.add('playing');
+        icon.className = 'stop-icon';
+
+        const start = Date.now();
+        timerEl.textContent = '10.0s';
+
+        countdownInterval = setInterval(() => {
+          const left = Math.max(0, (PLAY_MS - (Date.now() - start)) / 1000);
+          timerEl.textContent = left.toFixed(1) + 's';
+        }, 100);
+
+        stopTimeout = setTimeout(resetPlayer, PLAY_MS);
+      }).catch((err) => {
+        timerEl.textContent = '오디오 로드 실패 (파일명 확인)';
+        console.error(err);
+      });
+    });
+  </script>
+</body>
+</html>
