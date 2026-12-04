@@ -44,7 +44,7 @@
       background-color: #0a0a0c;
       border-radius: 6px;
     }
-    #timer {
+    #status {
       position: fixed;
       bottom: 80px;
       font-size: 15px;
@@ -60,10 +60,9 @@
   <button id="mainBtn" aria-label="Play or Stop">
     <div id="btnIcon" class="play-icon"></div>
   </button>
-  <div id="timer"></div>
+  <div id="status"></div>
 
   <script>
-    // 파일 확장자가 대문자 .M4A 라면 아래 .m4a 를 .M4A 로 바꿔주세요
     const TRACKS = [
       'tracks/1.m4a', 'tracks/2.m4a', 'tracks/3.m4a',
       'tracks/4.m4a', 'tracks/5.m4a', 'tracks/6.m4a',
@@ -71,8 +70,7 @@
     ];
     const PLAY_MS = 10000;
 
-    let audioCtx = null;
-    let sourceNode = null;
+    let audio = null;
     let isPlaying = false;
     let lastIndex = -1;
     let stopTimeout = null;
@@ -80,89 +78,95 @@
 
     const btn = document.getElementById('mainBtn');
     const icon = document.getElementById('btnIcon');
-    const timerEl = document.getElementById('timer');
+    const statusEl = document.getElementById('status');
 
-    function resetPlayer() {
+    function resetPlayer(message = '') {
       if (stopTimeout) clearTimeout(stopTimeout);
       if (countdownInterval) clearInterval(countdownInterval);
       stopTimeout = null;
       countdownInterval = null;
 
-      if (sourceNode) {
-        try {
-          sourceNode.stop();
-          sourceNode.disconnect();
-        } catch (e) {}
-        sourceNode = null;
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+        audio = null;
       }
       isPlaying = false;
       btn.classList.remove('playing');
       icon.className = 'play-icon';
-      timerEl.textContent = '';
+      statusEl.textContent = message;
     }
 
-    function pickNextIndex() {
-      let idx;
-      do {
-        idx = Math.floor(Math.random() * TRACKS.length);
-      } while (idx === lastIndex && TRACKS.length > 1);
-      return idx;
+    function pickNextIndex(excludeSet = new Set()) {
+      const candidates = [];
+      for (let i = 0; i < TRACKS.length; i++) {
+        if (!excludeSet.has(i) && (i !== lastIndex || TRACKS.length <= 1)) {
+          candidates.push(i);
+        }
+      }
+      if (candidates.length === 0) return -1;
+      return candidates[Math.floor(Math.random() * candidates.length)];
     }
 
-    btn.addEventListener('click', async () => {
-      if (isPlaying) {
-        resetPlayer();
+    async function tryPlayTrack(idx, triedSet) {
+      if (idx === -1) {
+        resetPlayer('재생 가능한 트랙이 없습니다');
         return;
       }
 
-      const nextIdx = pickNextIndex();
-      lastIndex = nextIdx;
-      const trackPath = TRACKS[nextIdx];
+      triedSet.add(idx);
+      lastIndex = idx;
 
-      // 0.50 ~ 2.00 랜덤 배속 (Web Audio API playbackRate는 배속과 피치가 자동으로 함께 연동됨)
       const rate = Math.round((0.5 + Math.random() * 1.5) * 100) / 100;
+      const el = new Audio(TRACKS[idx]);
+      el.loop = true;
+      el.preservesPitch = false;
+      el.mozPreservesPitch = false;
+      el.webkitPreservesPitch = false;
 
       try {
-        if (!audioCtx) {
-          const AudioContext = window.AudioContext || window.webkitAudioContext;
-          audioCtx = new AudioContext();
-        }
-        if (audioCtx.state === 'suspended') {
-          await audioCtx.resume();
-        }
+        el.load();
+        el.playbackRate = rate;
+        await el.play();
+        el.playbackRate = rate;
 
-        timerEl.textContent = '로딩 중...';
-        const response = await fetch(trackPath);
-        if (!response.ok) {
-          throw new Error(`파일 없음 (${trackPath})`);
-        }
-        const arrayBuffer = await response.arrayBuffer();
-        const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-
-        sourceNode = audioCtx.createBufferSource();
-        sourceNode.buffer = audioBuffer;
-        sourceNode.loop = true;
-        sourceNode.playbackRate.value = rate;
-        sourceNode.connect(audioCtx.destination);
-        sourceNode.start(0);
-
+        audio = el;
         isPlaying = true;
         btn.classList.add('playing');
         icon.className = 'stop-icon';
 
         const start = Date.now();
-        timerEl.textContent = '10.0s';
+        statusEl.textContent = '10.0s';
 
         countdownInterval = setInterval(() => {
           const left = Math.max(0, (PLAY_MS - (Date.now() - start)) / 1000);
-          timerEl.textContent = left.toFixed(1) + 's';
+          statusEl.textContent = left.toFixed(1) + 's';
         }, 100);
 
-        stopTimeout = setTimeout(resetPlayer, PLAY_MS);
+        stopTimeout = setTimeout(() => resetPlayer(''), PLAY_MS);
       } catch (err) {
-        resetPlayer();
-        timerEl.textContent = '오류: ' + err.message;
+        el.pause();
+        el.removeAttribute('src');
+        const nextIdx = pickNextIndex(triedSet);
+        if (nextIdx !== -1) {
+          await tryPlayTrack(nextIdx, triedSet);
+        } else {
+          resetPlayer('오디오 재생 실패 (파일 형식 확인)');
+        }
       }
+    }
+
+    btn.addEventListener('click', async () => {
+      if (isPlaying) {
+        resetPlayer('');
+        return;
+      }
+
+      resetPlayer('로딩 중...');
+      const triedSet = new Set();
+      const firstIdx = pickNextIndex(triedSet);
+      await tryPlayTrack(firstIdx, triedSet);
     });
   </script>
 </body>
