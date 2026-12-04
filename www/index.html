@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Random Punk Player</title>
+  <title>랜덤 펑크 재생기</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     body {
@@ -16,7 +16,16 @@
       justify-content: center;
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
       overflow: hidden;
-      gap: 28px;
+      gap: 24px;
+    }
+    .app-title {
+      position: fixed;
+      top: 44px;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      color: #ffffff;
+      text-align: center;
     }
     .duration-switch {
       display: flex;
@@ -82,6 +91,8 @@
   </style>
 </head>
 <body>
+  <h1 class="app-title">랜덤 펑크 재생기</h1>
+
   <div class="duration-switch" role="group" aria-label="재생 길이 선택">
     <button type="button" class="dur-btn active" data-sec="10">10초</button>
     <button type="button" class="dur-btn" data-sec="20">20초</button>
@@ -101,6 +112,8 @@
       'tracks/7.m4a', 'tracks/8.m4a', 'tracks/9.m4a',
       'tracks/10.m4a', 'tracks/11.m4a'
     ];
+    const MIN_RATE = 0.8;
+    const MAX_RATE = 1.6;
     const blobUrlCache = new Map();
 
     let selectedSec = 10;
@@ -118,6 +131,11 @@
 
     function getPlayMs() {
       return selectedSec * 1000;
+    }
+
+    function getRandomRate() {
+      const raw = MIN_RATE + Math.random() * (MAX_RATE - MIN_RATE);
+      return Math.round(raw * 100) / 100;
     }
 
     function clearTimersOnly() {
@@ -256,7 +274,7 @@
       lastIndex = idx;
 
       const playMs = getPlayMs();
-      const rate = Math.round((0.5 + Math.random() * 1.5) * 100) / 100;
+      const rate = getRandomRate();
       const trackPath = TRACKS[idx];
       let candidateAudio = null;
 
@@ -334,7 +352,6 @@
     }
 
     btn.addEventListener('click', async () => {
-      // 이미 재생 중이거나 로딩 중이면 먼저 모두 정지
       if (isPlaying || btn.classList.contains('loading')) {
         stopAllPlayback('', true);
         return;
