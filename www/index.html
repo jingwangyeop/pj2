@@ -52,10 +52,11 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      transition: transform 0.12s ease, background-color 0.15s ease;
+      transition: transform 0.12s ease, background-color 0.15s ease, opacity 0.15s ease;
     }
     #mainBtn:active { transform: scale(0.93); }
     #mainBtn.playing { background-color: #ff2a6d; }
+    #mainBtn.loading { opacity: 0.75; }
     .play-icon {
       width: 0; height: 0;
       margin-left: 12px;
@@ -103,9 +104,10 @@
     const blobUrlCache = new Map();
 
     let selectedSec = 10;
-    let audio = null;
+    let activeAudio = null;
     let isPlaying = false;
     let lastIndex = -1;
+    let runId = 0;
     let stopTimeout = null;
     let countdownInterval = null;
 
@@ -118,13 +120,51 @@
       return selectedSec * 1000;
     }
 
+    function clearTimersOnly() {
+      if (stopTimeout !== null) {
+        clearTimeout(stopTimeout);
+        stopTimeout = null;
+      }
+      if (countdownInterval !== null) {
+        clearInterval(countdownInterval);
+        countdownInterval = null;
+      }
+    }
+
+    function stopAudioInstance(el) {
+      if (!el) return;
+      try {
+        el.pause();
+        el.currentTime = 0;
+        el.removeAttribute('src');
+        el.load();
+      } catch (e) {}
+    }
+
+    function stopAllPlayback(message = '', invalidateRun = true) {
+      if (invalidateRun) {
+        runId += 1;
+      }
+      clearTimersOnly();
+
+      if (activeAudio) {
+        stopAudioInstance(activeAudio);
+        activeAudio = null;
+      }
+
+      isPlaying = false;
+      btn.classList.remove('playing', 'loading');
+      icon.className = 'play-icon';
+      statusEl.textContent = message;
+    }
+
     durButtons.forEach((dBtn) => {
       dBtn.addEventListener('click', () => {
         const sec = Number(dBtn.dataset.sec);
         selectedSec = sec;
         durButtons.forEach((b) => b.classList.toggle('active', b === dBtn));
-        if (isPlaying) {
-          resetPlayer('');
+        if (isPlaying || runId > 0) {
+          stopAllPlayback('', true);
         }
       });
     });
@@ -136,7 +176,7 @@
       return relPath;
     }
 
-    function fetchAsMp4BlobUrl(relPath) {
+    function fetchAsMp4BlobUrl(relPath, myRunId) {
       if (blobUrlCache.has(relPath)) {
         return Promise.resolve(blobUrlCache.get(relPath));
       }
@@ -145,6 +185,10 @@
         xhr.open('GET', resolveSrc(relPath), true);
         xhr.responseType = 'arraybuffer';
         xhr.onload = () => {
+          if (myRunId !== runId) {
+            reject(new Error('cancelled'));
+            return;
+          }
           if ((xhr.status === 200 || xhr.status === 0) && xhr.response && xhr.response.byteLength > 0) {
             const blob = new Blob([xhr.response], { type: 'audio/mp4' });
             const url = URL.createObjectURL(blob);
@@ -159,8 +203,12 @@
       });
     }
 
-    function waitMetadata(el, timeoutMs = 2000) {
+    function waitMetadata(el, myRunId, timeoutMs = 2000) {
       return new Promise((resolve) => {
+        if (myRunId !== runId) {
+          resolve(0);
+          return;
+        }
         if (Number.isFinite(el.duration) && el.duration > 0) {
           resolve(el.duration);
           return;
@@ -185,24 +233,6 @@
       });
     }
 
-    function resetPlayer(message = '') {
-      if (stopTimeout) clearTimeout(stopTimeout);
-      if (countdownInterval) clearInterval(countdownInterval);
-      stopTimeout = null;
-      countdownInterval = null;
-
-      if (audio) {
-        audio.pause();
-        audio.removeAttribute('src');
-        audio.load();
-        audio = null;
-      }
-      isPlaying = false;
-      btn.classList.remove('playing');
-      icon.className = 'play-icon';
-      statusEl.textContent = message;
-    }
-
     function pickNextIndex(excludeSet = new Set()) {
       const candidates = [];
       for (let i = 0; i < TRACKS.length; i++) {
@@ -214,9 +244,11 @@
       return candidates[Math.floor(Math.random() * candidates.length)];
     }
 
-    async function tryPlayTrack(idx, triedSet) {
+    async function tryPlayTrack(idx, triedSet, myRunId) {
+      if (myRunId !== runId) return;
+
       if (idx === -1) {
-        resetPlayer('재생 가능한 파일이 없습니다');
+        stopAllPlayback('재생 가능한 파일이 없습니다', false);
         return;
       }
 
@@ -226,35 +258,53 @@
       const playMs = getPlayMs();
       const rate = Math.round((0.5 + Math.random() * 1.5) * 100) / 100;
       const trackPath = TRACKS[idx];
+      let candidateAudio = null;
 
       try {
         let srcUrl = resolveSrc(trackPath);
         try {
-          srcUrl = await fetchAsMp4BlobUrl(trackPath);
+          srcUrl = await fetchAsMp4BlobUrl(trackPath, myRunId);
         } catch (e) {
-          // Blob 변환 실패 시 직접 경로로 폴백
+          if (myRunId !== runId) return;
         }
 
-        const el = new Audio(srcUrl);
-        el.loop = true;
-        el.preservesPitch = false;
-        el.mozPreservesPitch = false;
-        el.webkitPreservesPitch = false;
-        el.load();
+        if (myRunId !== runId) return;
 
-        const duration = await waitMetadata(el);
+        candidateAudio = new Audio(srcUrl);
+        candidateAudio.loop = true;
+        candidateAudio.preservesPitch = false;
+        candidateAudio.mozPreservesPitch = false;
+        candidateAudio.webkitPreservesPitch = false;
+        candidateAudio.load();
+
+        const duration = await waitMetadata(candidateAudio, myRunId);
+        if (myRunId !== runId) {
+          stopAudioInstance(candidateAudio);
+          return;
+        }
+
         const neededSec = (playMs / 1000) * rate;
         if (duration > 0) {
           const maxStart = Math.max(0, duration - neededSec);
-          el.currentTime = Math.random() * maxStart;
+          candidateAudio.currentTime = Math.random() * maxStart;
         }
 
-        el.playbackRate = rate;
-        await el.play();
-        el.playbackRate = rate;
+        candidateAudio.playbackRate = rate;
+        await candidateAudio.play();
+        candidateAudio.playbackRate = rate;
 
-        audio = el;
+        if (myRunId !== runId) {
+          stopAudioInstance(candidateAudio);
+          return;
+        }
+
+        clearTimersOnly();
+        if (activeAudio && activeAudio !== candidateAudio) {
+          stopAudioInstance(activeAudio);
+        }
+        activeAudio = candidateAudio;
         isPlaying = true;
+        btn.classList.remove('loading');
         btn.classList.add('playing');
         icon.className = 'stop-icon';
 
@@ -262,27 +312,42 @@
         statusEl.textContent = (playMs / 1000).toFixed(1) + 's';
 
         countdownInterval = setInterval(() => {
+          if (myRunId !== runId) {
+            clearTimersOnly();
+            return;
+          }
           const left = Math.max(0, (playMs - (Date.now() - start)) / 1000);
           statusEl.textContent = left.toFixed(1) + 's';
         }, 100);
 
-        stopTimeout = setTimeout(() => resetPlayer(''), playMs);
+        stopTimeout = setTimeout(() => {
+          if (myRunId === runId) {
+            stopAllPlayback('', false);
+          }
+        }, playMs);
       } catch (err) {
+        stopAudioInstance(candidateAudio);
+        if (myRunId !== runId) return;
         const nextIdx = pickNextIndex(triedSet);
-        await tryPlayTrack(nextIdx, triedSet);
+        await tryPlayTrack(nextIdx, triedSet, myRunId);
       }
     }
 
     btn.addEventListener('click', async () => {
-      if (isPlaying) {
-        resetPlayer('');
+      // 이미 재생 중이거나 로딩 중이면 먼저 모두 정지
+      if (isPlaying || btn.classList.contains('loading')) {
+        stopAllPlayback('', true);
         return;
       }
 
-      resetPlayer('');
+      stopAllPlayback('', true);
+      const myRunId = runId;
+      btn.classList.add('loading');
+      statusEl.textContent = '로딩 중...';
+
       const triedSet = new Set();
       const firstIdx = pickNextIndex(triedSet);
-      await tryPlayTrack(firstIdx, triedSet);
+      await tryPlayTrack(firstIdx, triedSet, myRunId);
     });
   </script>
 </body>
