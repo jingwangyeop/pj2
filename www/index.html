@@ -47,11 +47,12 @@
     #timer {
       position: fixed;
       bottom: 80px;
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 600;
       color: #8e8e98;
-      letter-spacing: 1px;
-      min-height: 24px;
+      letter-spacing: 0.5px;
+      text-align: center;
+      padding: 0 20px;
     }
   </style>
 </head>
@@ -62,6 +63,7 @@
   <div id="timer"></div>
 
   <script>
+    // 파일 확장자가 대문자 .M4A 라면 아래 .m4a 를 .M4A 로 바꿔주세요
     const TRACKS = [
       'tracks/1.m4a', 'tracks/2.m4a', 'tracks/3.m4a',
       'tracks/4.m4a', 'tracks/5.m4a', 'tracks/6.m4a',
@@ -69,7 +71,8 @@
     ];
     const PLAY_MS = 10000;
 
-    let audio = null;
+    let audioCtx = null;
+    let sourceNode = null;
     let isPlaying = false;
     let lastIndex = -1;
     let stopTimeout = null;
@@ -85,10 +88,12 @@
       stopTimeout = null;
       countdownInterval = null;
 
-      if (audio) {
-        audio.pause();
-        audio.src = '';
-        audio = null;
+      if (sourceNode) {
+        try {
+          sourceNode.stop();
+          sourceNode.disconnect();
+        } catch (e) {}
+        sourceNode = null;
       }
       isPlaying = false;
       btn.classList.remove('playing');
@@ -104,7 +109,7 @@
       return idx;
     }
 
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       if (isPlaying) {
         resetPlayer();
         return;
@@ -112,18 +117,35 @@
 
       const nextIdx = pickNextIndex();
       lastIndex = nextIdx;
+      const trackPath = TRACKS[nextIdx];
 
-      // 0.50 ~ 2.00 랜덤 배속 + 피치 연동 (preservesPitch = false)
+      // 0.50 ~ 2.00 랜덤 배속 (Web Audio API playbackRate는 배속과 피치가 자동으로 함께 연동됨)
       const rate = Math.round((0.5 + Math.random() * 1.5) * 100) / 100;
 
-      audio = new Audio(TRACKS[nextIdx]);
-      audio.loop = true;
-      audio.playbackRate = rate;
-      audio.preservesPitch = false;
-      audio.mozPreservesPitch = false;
-      audio.webkitPreservesPitch = false;
+      try {
+        if (!audioCtx) {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AudioContext();
+        }
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
 
-      audio.play().then(() => {
+        timerEl.textContent = '로딩 중...';
+        const response = await fetch(trackPath);
+        if (!response.ok) {
+          throw new Error(`파일 없음 (${trackPath})`);
+        }
+        const arrayBuffer = await response.arrayBuffer();
+        const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+
+        sourceNode = audioCtx.createBufferSource();
+        sourceNode.buffer = audioBuffer;
+        sourceNode.loop = true;
+        sourceNode.playbackRate.value = rate;
+        sourceNode.connect(audioCtx.destination);
+        sourceNode.start(0);
+
         isPlaying = true;
         btn.classList.add('playing');
         icon.className = 'stop-icon';
@@ -137,10 +159,10 @@
         }, 100);
 
         stopTimeout = setTimeout(resetPlayer, PLAY_MS);
-      }).catch((err) => {
-        timerEl.textContent = '오디오 로드 실패 (파일명 확인)';
-        console.error(err);
-      });
+      } catch (err) {
+        resetPlayer();
+        timerEl.textContent = '오류: ' + err.message;
+      }
     });
   </script>
 </body>
