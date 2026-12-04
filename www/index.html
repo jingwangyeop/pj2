@@ -114,7 +114,6 @@
     ];
     const MIN_RATE = 0.8;
     const MAX_RATE = 1.6;
-    const blobUrlCache = new Map();
 
     let selectedSec = 10;
     let activeAudio = null;
@@ -153,9 +152,7 @@
       if (!el) return;
       try {
         el.pause();
-        el.currentTime = 0;
         el.removeAttribute('src');
-        el.load();
       } catch (e) {}
     }
 
@@ -194,39 +191,8 @@
       return relPath;
     }
 
-    function fetchAsMp4BlobUrl(relPath, myRunId) {
-      if (blobUrlCache.has(relPath)) {
-        return Promise.resolve(blobUrlCache.get(relPath));
-      }
-      return new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('GET', resolveSrc(relPath), true);
-        xhr.responseType = 'arraybuffer';
-        xhr.onload = () => {
-          if (myRunId !== runId) {
-            reject(new Error('cancelled'));
-            return;
-          }
-          if ((xhr.status === 200 || xhr.status === 0) && xhr.response && xhr.response.byteLength > 0) {
-            const blob = new Blob([xhr.response], { type: 'audio/mp4' });
-            const url = URL.createObjectURL(blob);
-            blobUrlCache.set(relPath, url);
-            resolve(url);
-          } else {
-            reject(new Error('empty response'));
-          }
-        };
-        xhr.onerror = () => reject(new Error('xhr error'));
-        xhr.send();
-      });
-    }
-
-    function waitMetadata(el, myRunId, timeoutMs = 2000) {
+    function waitMetadataQuick(el, timeoutMs = 300) {
       return new Promise((resolve) => {
-        if (myRunId !== runId) {
-          resolve(0);
-          return;
-        }
         if (Number.isFinite(el.duration) && el.duration > 0) {
           resolve(el.duration);
           return;
@@ -279,23 +245,14 @@
       let candidateAudio = null;
 
       try {
-        let srcUrl = resolveSrc(trackPath);
-        try {
-          srcUrl = await fetchAsMp4BlobUrl(trackPath, myRunId);
-        } catch (e) {
-          if (myRunId !== runId) return;
-        }
-
-        if (myRunId !== runId) return;
-
-        candidateAudio = new Audio(srcUrl);
+        candidateAudio = new Audio(resolveSrc(trackPath));
+        candidateAudio.preload = 'metadata';
         candidateAudio.loop = true;
         candidateAudio.preservesPitch = false;
         candidateAudio.mozPreservesPitch = false;
         candidateAudio.webkitPreservesPitch = false;
-        candidateAudio.load();
 
-        const duration = await waitMetadata(candidateAudio, myRunId);
+        const duration = await waitMetadataQuick(candidateAudio, 300);
         if (myRunId !== runId) {
           stopAudioInstance(candidateAudio);
           return;
@@ -360,7 +317,6 @@
       stopAllPlayback('', true);
       const myRunId = runId;
       btn.classList.add('loading');
-      statusEl.textContent = '로딩 중...';
 
       const triedSet = new Set();
       const firstIdx = pickNextIndex(triedSet);
