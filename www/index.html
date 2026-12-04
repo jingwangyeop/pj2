@@ -16,6 +16,30 @@
       justify-content: center;
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
       overflow: hidden;
+      gap: 28px;
+    }
+    .duration-switch {
+      display: flex;
+      gap: 10px;
+      background-color: #141418;
+      padding: 6px;
+      border-radius: 999px;
+      border: 1px solid #26262e;
+    }
+    .dur-btn {
+      border: none;
+      background: transparent;
+      color: #8e8e98;
+      font-size: 14px;
+      font-weight: 700;
+      padding: 8px 16px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .dur-btn.active {
+      background-color: #ff2a6d;
+      color: #ffffff;
     }
     #mainBtn {
       width: 170px;
@@ -46,7 +70,7 @@
     }
     #status {
       position: fixed;
-      bottom: 72px;
+      bottom: 64px;
       font-size: 13px;
       font-weight: 600;
       color: #8e8e98;
@@ -57,9 +81,16 @@
   </style>
 </head>
 <body>
-  <button id="mainBtn" aria-label="Play or Stop">
+  <div class="duration-switch" role="group" aria-label="재생 길이 선택">
+    <button type="button" class="dur-btn active" data-sec="10">10초</button>
+    <button type="button" class="dur-btn" data-sec="20">20초</button>
+    <button type="button" class="dur-btn" data-sec="30">30초</button>
+  </div>
+
+  <button id="mainBtn" type="button" aria-label="Play or Stop">
     <div id="btnIcon" class="play-icon"></div>
   </button>
+
   <div id="status"></div>
 
   <script>
@@ -69,18 +100,34 @@
       'tracks/7.m4a', 'tracks/8.m4a', 'tracks/9.m4a',
       'tracks/10.m4a', 'tracks/11.m4a'
     ];
-    const PLAY_MS = 10000;
     const blobUrlCache = new Map();
 
+    let selectedSec = 10;
     let audio = null;
     let isPlaying = false;
     let lastIndex = -1;
     let stopTimeout = null;
     let countdownInterval = null;
 
+    const durButtons = Array.from(document.querySelectorAll('.dur-btn'));
     const btn = document.getElementById('mainBtn');
     const icon = document.getElementById('btnIcon');
     const statusEl = document.getElementById('status');
+
+    function getPlayMs() {
+      return selectedSec * 1000;
+    }
+
+    durButtons.forEach((dBtn) => {
+      dBtn.addEventListener('click', () => {
+        const sec = Number(dBtn.dataset.sec);
+        selectedSec = sec;
+        durButtons.forEach((b) => b.classList.toggle('active', b === dBtn));
+        if (isPlaying) {
+          resetPlayer('');
+        }
+      });
+    });
 
     function resolveSrc(relPath) {
       if (window.Capacitor && typeof window.Capacitor.convertFileSrc === 'function') {
@@ -109,6 +156,32 @@
         };
         xhr.onerror = () => reject(new Error('xhr error'));
         xhr.send();
+      });
+    }
+
+    function waitMetadata(el, timeoutMs = 2000) {
+      return new Promise((resolve) => {
+        if (Number.isFinite(el.duration) && el.duration > 0) {
+          resolve(el.duration);
+          return;
+        }
+        const onLoaded = () => {
+          cleanup();
+          resolve(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0);
+        };
+        const timer = setTimeout(() => {
+          cleanup();
+          resolve(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0);
+        }, timeoutMs);
+
+        function cleanup() {
+          clearTimeout(timer);
+          el.removeEventListener('loadedmetadata', onLoaded);
+          el.removeEventListener('durationchange', onLoaded);
+        }
+
+        el.addEventListener('loadedmetadata', onLoaded, { once: true });
+        el.addEventListener('durationchange', onLoaded, { once: true });
       });
     }
 
@@ -150,6 +223,7 @@
       triedSet.add(idx);
       lastIndex = idx;
 
+      const playMs = getPlayMs();
       const rate = Math.round((0.5 + Math.random() * 1.5) * 100) / 100;
       const trackPath = TRACKS[idx];
 
@@ -167,6 +241,14 @@
         el.mozPreservesPitch = false;
         el.webkitPreservesPitch = false;
         el.load();
+
+        const duration = await waitMetadata(el);
+        const neededSec = (playMs / 1000) * rate;
+        if (duration > 0) {
+          const maxStart = Math.max(0, duration - neededSec);
+          el.currentTime = Math.random() * maxStart;
+        }
+
         el.playbackRate = rate;
         await el.play();
         el.playbackRate = rate;
@@ -177,14 +259,14 @@
         icon.className = 'stop-icon';
 
         const start = Date.now();
-        statusEl.textContent = '10.0s';
+        statusEl.textContent = (playMs / 1000).toFixed(1) + 's';
 
         countdownInterval = setInterval(() => {
-          const left = Math.max(0, (PLAY_MS - (Date.now() - start)) / 1000);
+          const left = Math.max(0, (playMs - (Date.now() - start)) / 1000);
           statusEl.textContent = left.toFixed(1) + 's';
         }, 100);
 
-        stopTimeout = setTimeout(() => resetPlayer(''), PLAY_MS);
+        stopTimeout = setTimeout(() => resetPlayer(''), playMs);
       } catch (err) {
         const nextIdx = pickNextIndex(triedSet);
         await tryPlayTrack(nextIdx, triedSet);
