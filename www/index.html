@@ -46,11 +46,11 @@
     }
     #status {
       position: fixed;
-      bottom: 80px;
-      font-size: 15px;
+      bottom: 72px;
+      font-size: 13px;
       font-weight: 600;
       color: #8e8e98;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.4px;
       text-align: center;
       padding: 0 20px;
     }
@@ -66,9 +66,11 @@
     const TRACKS = [
       'tracks/1.m4a', 'tracks/2.m4a', 'tracks/3.m4a',
       'tracks/4.m4a', 'tracks/5.m4a', 'tracks/6.m4a',
-      'tracks/7.m4a', 'tracks/8.m4a', 'tracks/9.m4a'
+      'tracks/7.m4a', 'tracks/8.m4a', 'tracks/9.m4a',
+      'tracks/10.m4a', 'tracks/11.m4a'
     ];
     const PLAY_MS = 10000;
+    const blobUrlCache = new Map();
 
     let audio = null;
     let isPlaying = false;
@@ -79,6 +81,36 @@
     const btn = document.getElementById('mainBtn');
     const icon = document.getElementById('btnIcon');
     const statusEl = document.getElementById('status');
+
+    function resolveSrc(relPath) {
+      if (window.Capacitor && typeof window.Capacitor.convertFileSrc === 'function') {
+        return window.Capacitor.convertFileSrc(relPath);
+      }
+      return relPath;
+    }
+
+    function fetchAsMp4BlobUrl(relPath) {
+      if (blobUrlCache.has(relPath)) {
+        return Promise.resolve(blobUrlCache.get(relPath));
+      }
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', resolveSrc(relPath), true);
+        xhr.responseType = 'arraybuffer';
+        xhr.onload = () => {
+          if ((xhr.status === 200 || xhr.status === 0) && xhr.response && xhr.response.byteLength > 0) {
+            const blob = new Blob([xhr.response], { type: 'audio/mp4' });
+            const url = URL.createObjectURL(blob);
+            blobUrlCache.set(relPath, url);
+            resolve(url);
+          } else {
+            reject(new Error('empty response'));
+          }
+        };
+        xhr.onerror = () => reject(new Error('xhr error'));
+        xhr.send();
+      });
+    }
 
     function resetPlayer(message = '') {
       if (stopTimeout) clearTimeout(stopTimeout);
@@ -111,7 +143,7 @@
 
     async function tryPlayTrack(idx, triedSet) {
       if (idx === -1) {
-        resetPlayer('재생 가능한 트랙이 없습니다');
+        resetPlayer('재생 가능한 파일이 없습니다');
         return;
       }
 
@@ -119,13 +151,21 @@
       lastIndex = idx;
 
       const rate = Math.round((0.5 + Math.random() * 1.5) * 100) / 100;
-      const el = new Audio(TRACKS[idx]);
-      el.loop = true;
-      el.preservesPitch = false;
-      el.mozPreservesPitch = false;
-      el.webkitPreservesPitch = false;
+      const trackPath = TRACKS[idx];
 
       try {
+        let srcUrl = resolveSrc(trackPath);
+        try {
+          srcUrl = await fetchAsMp4BlobUrl(trackPath);
+        } catch (e) {
+          // Blob 변환 실패 시 직접 경로로 폴백
+        }
+
+        const el = new Audio(srcUrl);
+        el.loop = true;
+        el.preservesPitch = false;
+        el.mozPreservesPitch = false;
+        el.webkitPreservesPitch = false;
         el.load();
         el.playbackRate = rate;
         await el.play();
@@ -146,14 +186,8 @@
 
         stopTimeout = setTimeout(() => resetPlayer(''), PLAY_MS);
       } catch (err) {
-        el.pause();
-        el.removeAttribute('src');
         const nextIdx = pickNextIndex(triedSet);
-        if (nextIdx !== -1) {
-          await tryPlayTrack(nextIdx, triedSet);
-        } else {
-          resetPlayer('오디오 재생 실패 (파일 형식 확인)');
-        }
+        await tryPlayTrack(nextIdx, triedSet);
       }
     }
 
@@ -163,7 +197,7 @@
         return;
       }
 
-      resetPlayer('로딩 중...');
+      resetPlayer('');
       const triedSet = new Set();
       const firstIdx = pickNextIndex(triedSet);
       await tryPlayTrack(firstIdx, triedSet);
